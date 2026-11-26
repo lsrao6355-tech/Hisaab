@@ -1,0 +1,145 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Hisaab – Digital Ledger</title>
+<style>
+:root{box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px);--bg:#faf7f0;--card:#fff;--tx:#1d2a24;--mut:#6b756f;--pri:#0f6b4f;--ac:#c2410c;--bd:#e3ddcf}
+@media(prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#14191a;--card:#1d2527;--tx:#eef2ef;--mut:#9aa7a1;--pri:#3ecf9b;--ac:#fb923c;--bd:#2f3a3c;color-scheme:dark}}
+*,*:before,*:after{box-sizing:border-box}
+html{scroll-padding-top:env(safe-area-inset-top,0px)}
+body{margin:0;background:var(--bg);color:var(--tx);font:16px/1.4 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;overflow-x:hidden}
+main{max-width:560px;margin:0 auto;padding:12px}
+h1{font-size:22px;margin:4px 0}h2{font-size:17px;margin:0 0 8px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:12px;padding:12px;margin:10px 0}
+.total{text-align:center;background:var(--pri);color:#fff;border-radius:12px;padding:14px;margin:10px 0}
+.total small{display:block;opacity:.85}.total b{font-size:30px}
+input,select,textarea,button,.btn{font:inherit;min-height:44px;padding:8px 10px;border-radius:8px;border:1px solid var(--bd);background:var(--card);color:var(--tx);width:100%;margin:4px 0}
+textarea{min-height:90px}
+button,.btn{background:var(--pri);color:#fff;border:0;font-weight:600;text-align:center;text-decoration:none;display:inline-flex;align-items:center;justify-content:center;cursor:pointer}
+button.ghost{background:transparent;color:var(--pri);border:1px solid var(--pri)}
+button.del{background:transparent;color:var(--ac);border:1px solid var(--ac);width:auto;min-height:36px;padding:2px 10px}
+.row{display:flex;gap:8px;align-items:center;flex-wrap:wrap}.row>*{flex:1 1 120px;min-width:0}
+.cust{display:flex;flex-direction:column;gap:6px}
+.cust .top{display:flex;justify-content:space-between;gap:8px;align-items:baseline}
+.nm{font-weight:700;overflow-wrap:anywhere}.ph{color:var(--mut);font-size:14px}
+.bal{font-weight:700;color:var(--ac);white-space:nowrap}.bal.z{color:var(--pri)}
+.entry{border-top:1px solid var(--bd);padding:8px 0;display:flex;gap:8px;justify-content:space-between;align-items:flex-start}
+.entry .l{min-width:0;overflow-wrap:anywhere}.cr{color:var(--ac);font-weight:600}.pay{color:var(--pri);font-weight:600}
+img[data-shot]{width:56px;height:56px;object-fit:cover;border-radius:6px;margin-top:4px;display:block}
+.err{color:var(--ac);font-size:14px;min-height:18px}.ok{color:var(--pri);font-size:14px}
+</style></head><body><main id="app"></main>
+<script>
+const KEY='hisaab-v1';
+let S={shop:'My Shop',customers:[]};
+try{const r=localStorage.getItem(KEY);if(r)S=JSON.parse(r)}catch(e){}
+let msg={},q='';
+const save=()=>{try{localStorage.setItem(KEY,JSON.stringify(S))}catch(e){msg.save='Storage full – remove a screenshot or old entries.'}};
+const esc=s=>String(s??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const today=()=>{const t=new URLSearchParams(location.search).get('today');if(t)return t;const d=new Date();return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0')};
+const rs=n=>'Rs '+Number(n).toLocaleString('en-IN');
+const bal=c=>(c.entries||[]).reduce((a,e)=>a+(e.type==='payment'?-e.amount:e.amount),0);
+const fd=d=>{const x=new Date(d+'T00:00');return isNaN(x)?d:x.toLocaleDateString('en-IN',{day:'numeric',month:'short',year:'numeric'})};
+const uid=()=>Date.now().toString(36)+Math.random().toString(36).slice(2,6);
+const find=p=>S.customers.find(c=>c.phone===p);
+
+function remindUrl(c){
+  const b=bal(c);
+  const t=`Namaste ${c.name}, this is a gentle reminder from ${S.shop||'our shop'}. Your pending balance is Rs ${b}. Please pay when convenient. Thank you!`;
+  return `https://wa.me/91${c.phone}?text=${encodeURIComponent(t)}`;
+}
+function render(){
+  const h=location.hash.replace('#','');
+  const p=h.startsWith('c-')?h.slice(2):null;
+  const c=p&&find(p);
+  document.getElementById('app').innerHTML=c?custPage(c):home();
+}
+function home(){
+  const total=S.customers.reduce((a,c)=>a+bal(c),0);
+  const list=S.customers.filter(c=>{const s=q.toLowerCase();return !s||c.name.toLowerCase().includes(s)||c.phone.includes(s)});
+  return `<h1>📒 Hisaab <small style="font-weight:400;color:var(--mut);font-size:14px">${esc(S.shop)}</small></h1>
+  <div class="total"><small>Total outstanding</small><b id="total-outstanding">${rs(total)}</b></div>
+  <div class="card"><h2>Add customer</h2>
+    <input id="cn" placeholder="Name" autocomplete="off"><input id="cp" placeholder="10-digit phone" inputmode="numeric" maxlength="14">
+    <div class="err" id="cerr">${esc(msg.cust||'')}</div><button onclick="addCust()">Add customer</button></div>
+  <input id="search" placeholder="Search name or phone" value="${esc(q)}" oninput="q=this.value;keepFocus()">
+  <div id="list">${list.length?list.map(custRow).join(''):'<div class="card ph">No customers yet. Add one above or import a shop below.</div>'}</div>
+  <div class="card"><h2>Import shop data (JSON)</h2>
+    <textarea id="import-box" placeholder='Paste JSON here'></textarea>
+    <button id="import-go" onclick="doImport()">Import</button>
+    <div class="${msg.impOk?'ok':'err'}" id="imsg">${esc(msg.imp||'')}</div></div>`;
+}
+function custRow(c){const b=bal(c);
+  return `<div class="card cust" data-customer="${c.phone}">
+  <div class="top"><div><div class="nm">${esc(c.name)}</div><div class="ph">${c.phone}</div></div>
+  <div class="bal ${b<=0?'z':''}" data-balance>${rs(b)}</div></div>
+  <div class="row"><a class="btn ghost" style="background:transparent;color:var(--pri);border:1px solid var(--pri)" href="#c-${c.phone}">Open</a>
+  <a class="btn" data-remind="${c.phone}" href="${remindUrl(c)}" target="_blank" rel="noopener">WhatsApp reminder</a></div></div>`;
+}
+function keepFocus(){const l=document.getElementById('list');const s=q.toLowerCase();
+  l.innerHTML=S.customers.filter(c=>!s||c.name.toLowerCase().includes(s)||c.phone.includes(s)).map(custRow).join('')||'<div class="card ph">No match.</div>'}
+function custPage(c){
+  const es=(c.entries||[]).map((e,i)=>({...e,i})).sort((a,b)=>a.date<b.date?1:a.date>b.date?-1:b.i-a.i);
+  return `<a href="#" style="color:var(--pri);display:inline-block;padding:10px 0">← All customers</a>
+  <div class="card cust" data-customer="${c.phone}"><div class="top"><div><div class="nm">${esc(c.name)}</div><div class="ph">${c.phone}</div></div>
+  <div class="bal" data-balance>${rs(bal(c))}</div></div>
+  <a class="btn" data-remind="${c.phone}" href="${remindUrl(c)}" target="_blank" rel="noopener">WhatsApp reminder</a></div>
+  <div class="card"><h2>Add entry</h2>
+    <select id="et" onchange="document.getElementById('shotwrap').style.display=this.value==='payment'?'block':'none'"><option value="credit">Credit (goods given)</option><option value="payment">Payment (received)</option></select>
+    <div class="row"><input id="ea" type="number" min="1" step="any" inputmode="decimal" placeholder="Amount (Rs)"><input id="ed" type="date" value="${today()}"></div>
+    <input id="en" placeholder="Note (e.g. rice, sugar)" maxlength="80">
+    <div id="shotwrap" style="display:none"><label class="ph">Payment screenshot (optional)</label><input id="shot-input" type="file" accept="image/*"></div>
+    <div class="err">${esc(msg.ent||'')}</div><button onclick="addEntry('${c.phone}')">Save entry</button></div>
+  <div class="card"><h2>Entries</h2>${es.length?es.map(e=>`<div class="entry"><div class="l">
+    <span class="${e.type==='payment'?'pay':'cr'}">${e.type==='payment'?'Payment':'Credit'} ${rs(e.amount)}</span>
+    <div class="ph">${fd(e.date)}${e.note?' · '+esc(e.note):''}</div>${e.shot?`<img data-shot src="${e.shot}" alt="Payment screenshot">`:''}</div>
+    <button class="del" onclick="delEntry('${c.phone}',${e.i})" aria-label="Delete entry">Delete</button></div>`).join(''):'<div class="ph">No entries yet.</div>'}</div>`;
+}
+function addCust(){
+  const n=document.getElementById('cn').value.trim(),p=document.getElementById('cp').value.trim();
+  if(!n)msg.cust='Please enter a name.';
+  else if(!/^\d{10}$/.test(p))msg.cust='Phone must be exactly 10 digits (numbers only).';
+  else if(find(p))msg.cust='This phone number is already added.';
+  else{S.customers.push({name:n,phone:p,entries:[]});save();msg.cust=''}
+  render();
+}
+function shrink(file){return new Promise(res=>{const r=new FileReader();r.onerror=()=>res(null);r.onload=()=>{const im=new Image();im.onerror=()=>res(r.result);
+  im.onload=()=>{const m=480,k=Math.min(1,m/Math.max(im.width,im.height)),cv=document.createElement('canvas');cv.width=im.width*k;cv.height=im.height*k;
+  cv.getContext('2d').drawImage(im,0,0,cv.width,cv.height);res(cv.toDataURL('image/jpeg',.7))};im.src=r.result};r.readAsDataURL(file)})}
+async function addEntry(p){
+  const c=find(p),type=document.getElementById('et').value,a=Number(document.getElementById('ea').value),d=document.getElementById('ed').value,n=document.getElementById('en').value.trim();
+  if(!(a>0)){msg.ent='Enter an amount greater than 0.';return render()}
+  if(!d){msg.ent='Pick a date.';return render()}
+  let shot=null;const f=document.getElementById('shot-input').files[0];
+  if(type==='payment'&&f)shot=await shrink(f);
+  c.entries.push({id:uid(),type,amount:a,date:d,note:n,shot});save();msg.ent=msg.save||'';msg.save='';render();
+}
+function delEntry(p,i){if(!confirm('Delete this entry?'))return;find(p).entries.splice(i,1);save();render()}
+function doImport(){
+  msg.impOk=false;
+  try{
+    let j=JSON.parse(document.getElementById('import-box').value);
+    const arr=Array.isArray(j)?j:(j.customers||j.parties||[]);
+    const extra=Array.isArray(j)?[]:(j.entries||j.transactions||[]);
+    const out=[],seen=new Set();
+    for(const c of arr){
+      const phone=String(c.phone??c.mobile??'').replace(/\D/g,'').slice(-10);
+      if(!c.name||phone.length!==10||seen.has(phone))continue;seen.add(phone);
+      const raw=c.entries||c.transactions||c.ledger||[];
+      out.push({name:String(c.name),phone,entries:(Array.isArray(raw)?raw:[]).map(mapE).filter(Boolean)});
+    }
+    for(const e of extra){const ph=String(e.phone??e.customer??e.customerPhone??'').replace(/\D/g,'').slice(-10);const c=out.find(x=>x.phone===ph);const m=mapE(e);if(c&&m)c.entries.push(m)}
+    if(!out.length)throw new Error('No valid customers found in the file.');
+    S={shop:j.shop||j.shopName||j.shop_name||S.shop||'My Shop',customers:out};
+    if(typeof S.shop==='object')S.shop=S.shop.name||'My Shop';
+    save();msg.imp=`Imported ${out.length} customers.`;msg.impOk=true;
+  }catch(e){msg.imp='Could not import: '+e.message}
+  render();
+}
+function mapE(e){
+  const t=String(e.type??e.kind??'').toLowerCase();
+  const a=Math.abs(Number(e.amount));if(!(a>0))return null;
+  return{id:uid(),type:/^(pay|paid|received|cr_?pay|debit)/.test(t)?'payment':'credit',amount:a,date:String(e.date||today()).slice(0,10),note:String(e.note??e.description??''),shot:e.shot||e.screenshot||null};
+}
+window.addEventListener('hashchange',()=>{window.scrollTo(0,0);render()});
+render();
+</script></body></html>
